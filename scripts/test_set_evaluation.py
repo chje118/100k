@@ -18,6 +18,7 @@ using the saved ABMILInference cache where possible.
     evid = ev.evidence_per_slide(inference_cache, ext, abmil_path)
     ev.table_evidence_by_diagnosis(evid, "diagnose")
     ev.fig_evidence_by_diagnosis(evid, "diagnose")
+    ev.fig_disease_like_tiles(evid, "diagnose")   # main-text panel
 """
 
 import os
@@ -289,8 +290,7 @@ EVIDENCE_SHORT = {
 # Paper abbreviations, matched case-insensitively on keywords in the diagnosis name (English or
 # Danish spelling); first match wins, so a nodular Hodgkin is not labelled classical Hodgkin.
 DIAGNOSIS_SHORT = [
-    (("hyperplas",), "NLH"),             # nodular lymphatic hyperplasia
-    (("nodul", "hodgkin"), "NLPHL"),     # not expected; kept apart from cHL
+    (("hyperplas",), "Reactive"),        # nodular lymphatic hyperplasia
     (("hodgkin",), "cHL"),               # classical Hodgkin lymphoma
     (("follic",), "FL"),
     (("follik",), "FL"),
@@ -336,5 +336,24 @@ def fig_evidence_by_diagnosis(evid, group_col, min_n=5, short_names=None):
         if col != "frac_tiles_half_contribution":  # that one is often near 0; let it autoscale
             ax.set_ylim(-0.02, 1.02)
     axes[0].axhline(0.5, color=MUTED, lw=0.6, ls="--")
+    plt.tight_layout()
+    return cv._done(fig)
+
+
+def fig_disease_like_tiles(evid, group_col, min_n=5, short_names=None):
+    """Main-text panel: % non-healthy-like tiles per slide, box + points per diagnosis, reactive first."""
+    g, order = _groups(evid, group_col, min_n)
+    short = {grp: _short(str(grp), short_names or {}) for grp in order}
+    order = sorted(order, key=lambda grp: short[grp] != "Reactive")  # reactive first, rest by size
+    data = [100 * evid.loc[g == grp, "frac_disease_like"].to_numpy() for grp in order]
+
+    rng = np.random.RandomState(0)
+    fig, ax = plt.subplots(figsize=(89 * MM, 65 * MM))
+    ax.boxplot(data, positions=range(len(order)), widths=0.5, showfliers=False, medianprops={"color": INK})
+    for i, v in enumerate(data):
+        ax.scatter(i + rng.uniform(-0.15, 0.15, len(v)), v, s=8, alpha=0.6, color=PALETTE[0], lw=0)
+    ax.set_xticks(range(len(order)), [f"{short[grp]}\nn={len(v)}" for grp, v in zip(order, data)])
+    ax.set_ylabel("Non-healthy-like tiles (%)")
+    ax.set_ylim(-2, 102)
     plt.tight_layout()
     return cv._done(fig)
