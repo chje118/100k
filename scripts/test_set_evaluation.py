@@ -46,6 +46,7 @@ EVIDENCE = {
 DELETION = {
     "disease": ("Most disease-driving first (disease arm)", PALETTE[1]),
     "healthy": ("Most healthy-like first (healthy arm)", PALETTE[2]),
+    "attention": ("Highest attention first", PALETTE[0]),
     "random": ("Random", MUTED),
 }
 DEFAULT_FRAC_GRID = np.array([0, 0.01, 0.02, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50])
@@ -126,7 +127,8 @@ def _slide_deletion(model, feats, frac_grid, n_random, rng):
     n = feats.shape[0]
     c = get_tile_contributions(model, feats)
     orders = {"disease": np.argsort(-c["contribution_score"].numpy()),
-              "healthy": np.argsort(c["contrast_score"].numpy())}
+              "healthy": np.argsort(c["contrast_score"].numpy()),
+              "attention": np.argsort(-c["attention"].numpy())}
 
     def p_keep(keep):
         keep = torch.as_tensor(np.sort(keep), device=feats.device)
@@ -146,6 +148,7 @@ def run_deletion_curves(slides, checkpoint_path, zarr_dir, frac_grid=DEFAULT_FRA
     Delete tiles in three orders and track P(non-healthy) after each step:
       disease: highest contribution_score first (what the disease arm cuts) -> P should drop.
       healthy: lowest contrast_score first (what the healthy arm cuts)      -> P should rise or stay.
+      attention: highest attention first (unsigned salience, no direction) -> reference.
       random:  baseline, mean of n_random permutations.
     Returns a long table (slide, frac_deleted, ranking, prob_pos).
     """
@@ -179,7 +182,7 @@ def table_deletion(dele):
     """
     a = _area(dele)
     rows = []
-    for k in ["disease", "healthy", "random"]:
+    for k in DELETION:
         m, lo, hi = _mean_ci(a[k])
         r = {"Deletion order": DELETION[k][0], "Slides": int(a[k].notna().sum()),
              "Mean P(non-healthy), (95% CI)": f"{m:.3f} ({lo:.3f}–{hi:.3f})"}
@@ -208,7 +211,7 @@ def fig_deletion_curves(dele):
     ax.set_ylabel("P(non-healthy), mean ± 95% CI")
     ax.set_ylim(0.4, 1.02)
     ax.set_xlim(0, 100 * dele["frac_deleted"].max())
-    ax.legend(frameon=False, loc="lower left")
+    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2)
     plt.tight_layout()
     return cv._done(fig)
 
