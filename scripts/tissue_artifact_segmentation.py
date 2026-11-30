@@ -7,6 +7,27 @@ from datetime import datetime
 import pickle
 import shutil
 from collections import Counter
+import torch
+from huggingface_hub import hf_hub_download
+from lazyslide_models.segmentation import GrandQCArtifact
+
+
+class GrandQCArtifactJit(GrandQCArtifact):
+    """GrandQC artifact model using the older TorchScript weights, loaded offline."""
+
+    def __init__(self, variant="7x"):
+        weights = {
+            "5x": "GrandQC_MPP2_jit.pt",
+            "7x": "GrandQC_MPP15_jit.pt",
+            "10x": "GrandQC_MPP1_jit.pt",
+        }
+        path = hf_hub_download(
+            "RendeiroLab/LazySlide-models",
+            f"GrandQC/{weights[variant]}",
+            local_files_only=True,
+        )
+        self.model = torch.jit.load(path, map_location="cpu")
+        self.model.eval()
 
 # --------------------
 # Cache handling
@@ -293,14 +314,16 @@ class SegmentArtifacts:
             if self.artifact_key not in self.wsi.shapes:
                 start = datetime.now()
                 if self.version == "default":
-                    zs.seg._artifact.artifact(self.wsi, tile_key=self.tile_key, key_added=self.artifact_key)
+                    zs.seg._artifact.artifact(self.wsi, tile_key=self.tile_key, key_added=self.artifact_key,
+                                                  model=GrandQCArtifactJit("7x"))
                 else:
-                    zs.seg._artifact.artifact(self.wsi, tile_key=self.tile_key, variant="10x", key_added=self.artifact_key)
+                    zs.seg._artifact.artifact(self.wsi, tile_key=self.tile_key, variant="10x", key_added=self.artifact_key,
+                                                  model=GrandQCArtifactJit("10x"))
                 self.elapsed_time = datetime.now() - start
                 self.wsi.write(self.zarr_path)
         except Exception as e:
             raise RuntimeError(f"Error during artifact segmentation: {e}")
-
+        
     def get_artifacts(self):
         """Get artifact geometries."""
         return self.wsi.shapes[self.artifact_key]
