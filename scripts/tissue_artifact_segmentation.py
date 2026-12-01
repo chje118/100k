@@ -9,6 +9,7 @@ import shutil
 from collections import Counter
 import torch
 from huggingface_hub import hf_hub_download
+from shapely import union_all
 from lazyslide_models.segmentation import GrandQCArtifact
 
 
@@ -324,32 +325,6 @@ class SegmentArtifacts:
         except Exception as e:
             raise RuntimeError(f"Error during artifact segmentation: {e}")
         
-    def get_artifacts(self):
-        """Get artifact geometries."""
-        return self.wsi.shapes[self.artifact_key]
-
-    def get_full_tissue_area(self):
-        """Get total tissue area in pixels."""
-        return self.wsi.shapes[self.tissue_key].area.sum()
-
-    def get_artifact_dataframe(self):
-        """Get artifact statistics grouped by class."""
-        artifacts = self.get_artifacts()
-        artifact_df = artifacts.groupby(["class"], as_index=True).agg(
-            area=("geometry", lambda x: x.area.sum()),
-            count=("geometry", "size")
-        )
-        full_area = self.get_full_tissue_area()
-        artifact_df["percentage"] = (artifact_df["area"] / full_area) * 100
-        return artifact_df
-
-    def get_artifact_percentage(self):
-        """Get total artifact coverage as percentage of tissue."""
-        artifact_df = self.get_artifact_dataframe()
-        artifact_sum = artifact_df["area"].sum()
-        total_area = self.get_full_tissue_area()
-        return (artifact_sum / total_area) * 100
-    
     def view_artifacts(self):
         """Visualize artifacts overlaid on tissue."""
         viewer = zs.pl.WSIViewer(self.wsi)
@@ -357,6 +332,45 @@ class SegmentArtifacts:
         viewer.add_polygons(self.artifact_key, color_by='class', alpha=0.5)
         viewer.add_contours(self.tissue_key)
         viewer.show()
+
+def get_clipped_artifact_percentages(wsi, artifact_key, tile_key, tissue_key=None):
+    """
+    Artifact coverage as percentage of tissue, counting only artifact area inside the tissue.
+
+    Only reads from wsi (nothing is tiled, segmented or saved), so it can be used on existing zarrs.
+
+    artifact_key: artifact polygons, e.g. "artifacts_grandqc".
+    tile_key:     tiles the artifacts were segmented from. Used to look up the tissue mask.
+                  Must be the key from the original run (e.g. "tiles_px512_mpp1.5_overlap0.1").
+    tissue_key:   only needed if no tissue mask was recorded for the tiles.
+
+    Returns:
+        (DataFrame with area and percentage per class, total percentage, tissue key used)
+        Overlap between classes is counted once in the total, so the classes can sum to more.
+    """
+    spec = wsi.tile_spec(tile_key)
+    recorded_key = spec.tissue_name if spec is not None else None
+    if recorded_key and tissue_key and recorded_key != tissue_key:
+        raise ValueError(f"{tile_key} was made from {recorded_key}, not {tissue_key}")
+    tissue_key = recorded_key or tissue_key
+    if tissue_key is None:
+        raise ValueError(f"No tissue mask recorded for {tile_key}, specify tissue_key")
+
+    tissue = wsi.shapes[tissue_key].geometry.make_valid().union_all()
+    if tissue.area == 0:
+        raise ValueError(f"{tissue_key} has no area")
+
+    artifacts = wsi.shapes[artifact_key]
+    clipped = {
+        name: group.geometry.make_valid().union_all().intersection(tissue)
+        for name, group in artifacts.groupby("class")
+    }
+    df = pd.DataFrame({"area": {name: geom.area for name, geom in clipped.items()}}, dtype=float)
+    df.index.name = "class"
+    df["percentage"] = df["area"] / tissue.area * 100
+
+    total_area = union_all(list(clipped.values())).area
+    return df, total_area / tissue.area * 100, tissue_key
 
 # --------------------
 # Batch processing
@@ -432,8 +446,6 @@ class SegmentMany:
                         "wsi_path": path,
                         "category": self.segmentation_type,
                         "model": self.version,
-                        "pct": wsiobj.get_artifact_percentage(),
-                        "df": wsiobj.get_artifact_dataframe(),
                         "elapsed_time": wsiobj.elapsed_time,
                         "tissue_key": wsiobj.tissue_key,
                         "tile_key": wsiobj.tile_key,
