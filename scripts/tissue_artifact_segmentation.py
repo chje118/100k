@@ -248,8 +248,8 @@ class SegmentArtifacts:
     """ Detect and classify artifacts (air bubbles, out of focus, etc.) in tissue tiles.
         
     Supports two detection variants:
-    - 'default': Standard artifact detection (512px tiles, 1.5 mpp, 10% overlap)
-    - '10x': Alternative for 10x magnification (512px tiles, 1.0 mpp, 10% overlap)
+    - 'default': Standard artifact detection (512px tiles, 1.5 mpp, 0% overlap)
+    - '10x': Alternative for 10x magnification (512px tiles, 1.0 mpp, 0% overlap)
     """
     VALID_VERSIONS = ["default", "10x"]
     
@@ -274,7 +274,7 @@ class SegmentArtifacts:
 
     def _find_tissue_key(self):
         """Locate available tissue segmentation key."""
-        tissue_candidates = [key for key in ['tissue_default', 'tissue_grandqc', 'tissue_threshold'] if key in self.wsi.shapes]
+        tissue_candidates = [key for key in ['tissue_default', 'tissue_entropy'] if key in self.wsi.shapes]
         if not tissue_candidates:
             raise KeyError("No tissue key found. ")
         return tissue_candidates
