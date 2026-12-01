@@ -151,9 +151,10 @@ def is_empty_array(arr) -> bool:
     except Exception:
         return len(arr) == 0
 
-def get_failed_slides(cache_file, slide_paths=None, categories=("tissue", "features")) -> pd.DataFrame:
+def get_failed_slides(cache_file, slide_paths=None, categories=("tissue", "artifact", "features")) -> pd.DataFrame:
     """
-    List slides from slide_paths whose tissue detection or feature extraction failed.
+    List slides from slide_paths whose tissue, artifact or feature step failed.
+    Slides where no artifacts were found are not counted as failed.
 
     cache_file:  one cache path.
     slide_paths: optional list of slide paths or file names; only these slides are
@@ -168,8 +169,9 @@ def get_failed_slides(cache_file, slide_paths=None, categories=("tissue", "featu
          "error": str(data.get("status"))[len("error:"):].strip()}
         for (slide, category, model), data in entries.items()
         if slide in names
-        and category in ("tissue", "features")
+        and category in categories
         and str(data.get("status", "")).startswith("error:")
+        and not str(data.get("status")).endswith("No artifacts detected")
     ]
     return pd.DataFrame(rows, columns=["slide_path", "step", "model", "error"])
 
