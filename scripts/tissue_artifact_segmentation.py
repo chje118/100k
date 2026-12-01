@@ -325,32 +325,6 @@ class SegmentArtifacts:
         except Exception as e:
             raise RuntimeError(f"Error during artifact segmentation: {e}")
         
-    def get_artifacts(self):
-        """Get artifact geometries."""
-        return self.wsi.shapes[self.artifact_key]
-
-    def get_full_tissue_area(self):
-        """Get total tissue area in pixels."""
-        return self.wsi.shapes[self.tissue_key].area.sum()
-
-    def get_artifact_dataframe(self):
-        """Get artifact statistics grouped by class."""
-        artifacts = self.get_artifacts()
-        artifact_df = artifacts.groupby(["class"], as_index=True).agg(
-            area=("geometry", lambda x: x.area.sum()),
-            count=("geometry", "size")
-        )
-        full_area = self.get_full_tissue_area()
-        artifact_df["percentage"] = (artifact_df["area"] / full_area) * 100
-        return artifact_df
-
-    def get_artifact_percentage(self):
-        """Get total artifact coverage as percentage of tissue."""
-        artifact_df = self.get_artifact_dataframe()
-        artifact_sum = artifact_df["area"].sum()
-        total_area = self.get_full_tissue_area()
-        return (artifact_sum / total_area) * 100
-    
     def view_artifacts(self):
         """Visualize artifacts overlaid on tissue."""
         viewer = zs.pl.WSIViewer(self.wsi)
@@ -472,8 +446,6 @@ class SegmentMany:
                         "wsi_path": path,
                         "category": self.segmentation_type,
                         "model": self.version,
-                        "pct": wsiobj.get_artifact_percentage(),
-                        "df": wsiobj.get_artifact_dataframe(),
                         "elapsed_time": wsiobj.elapsed_time,
                         "tissue_key": wsiobj.tissue_key,
                         "tile_key": wsiobj.tile_key,
