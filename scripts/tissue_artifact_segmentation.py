@@ -24,7 +24,7 @@ class GrandQCArtifactJit(GrandQCArtifact):
         path = hf_hub_download(
             "RendeiroLab/LazySlide-models",
             f"GrandQC/{weights[variant]}",
-            local_files_only=True,
+            local_files_only=False,
         )
         self.model = torch.jit.load(path, map_location="cpu")
         self.model.eval()
