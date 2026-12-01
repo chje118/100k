@@ -1,4 +1,5 @@
 from wsidata import open_wsi
+import numpy as np
 import pandas as pd
 import lazyslide as zs
 import os
@@ -9,7 +10,7 @@ import shutil
 from collections import Counter
 import torch
 from huggingface_hub import hf_hub_download
-from shapely import union_all
+from shapely import contains_xy, prepare, union_all
 from lazyslide_models.segmentation import GrandQCArtifact
 
 
@@ -373,6 +374,82 @@ def get_clipped_artifact_percentages(wsi, artifact_key, tile_key, tissue_key=Non
 
     total_area = union_all(list(clipped.values())).area
     return df, total_area / tissue.area * 100, tissue_key
+
+def get_artifact_results(cache_path, zarr_dir, slide_paths, version):
+    """
+    Artifact percentages (get_clipped_artifact_percentages) for many slides. Only reads existing results.
+
+    version: "default" (7x) or "10x".
+
+    Returns:
+        (results, failed): one row per slide with total_pct and one column per artifact class,
+        and the slides without a result. Slides where no artifacts were found are 0%, not failed.
+    """
+    cache = _load_cache(cache_path)
+    rows, failed = [], []
+
+    for path in tqdm(slide_paths, desc="artifact results"):
+        slide_name = os.path.basename(path)
+        entry = cache.get(slide_name, {}).get("artifact", {}).get(version, {})
+        status = entry.get("status", "not processed")
+
+        if status.endswith("No artifacts detected"):
+            rows.append({"slide_path": path, "total_pct": 0.0})
+            continue
+        try:
+            if status != "complete":
+                raise RuntimeError(status)
+            wsi = open_wsi(path, os.path.join(zarr_dir, slide_name.replace(".mrxs", ".zarr")))
+            df, total_pct, tissue_key = get_clipped_artifact_percentages(wsi, entry["artifact_key"], entry["tile_key"])
+            rows.append({"slide_path": path, "total_pct": total_pct, "tissue_key": tissue_key,
+                         "tile_key": entry["tile_key"], **df["percentage"]})
+        except Exception as e:
+            failed.append({"slide_path": path, "error": f"{type(e).__name__}: {e}"})
+
+    results = pd.DataFrame(rows)
+    classes = results.columns.difference(["slide_path", "total_pct", "tissue_key", "tile_key"])
+    results[classes] = results[classes].fillna(0)
+    return results, pd.DataFrame(failed, columns=["slide_path", "error"])
+
+def label_tiles_by_artifact(wsi, tiles, artifact_key, tile_key, min_pct=10, n=10):
+    """
+    Label each tile with the artifact class covering most of it.
+
+    Coverage is estimated from n x n points per tile. Like the slide percentages, only points inside
+    the tissue count. They must also be inside the artifact tiles, as the rest was never checked.
+
+    tiles:        tiles to label, e.g. the feature tiles.
+    artifact_key: artifact polygons, or None if no artifacts were found on the slide.
+    tile_key:     tiles the artifacts were segmented from.
+    min_pct:      below this coverage (%) the tile is "No artifact".
+
+    Returns:
+        array with one label per tile: artifact class, "No artifact", or
+        "Not checked" (less than half of the points could be used).
+    """
+    minx, miny, maxx, maxy = tiles.bounds.to_numpy().T[:, :, None]
+    steps = (np.arange(n) + 0.5) / n
+    sx, sy = np.meshgrid(steps, steps)
+    x = minx + (maxx - minx) * sx.ravel()
+    y = miny + (maxy - miny) * sy.ravel()
+
+    def inside(shapes):
+        geom = shapes.geometry.make_valid().union_all()
+        prepare(geom)
+        return contains_xy(geom, x, y)
+
+    checked = inside(wsi.shapes[wsi.tile_spec(tile_key).tissue_name]) & inside(wsi.shapes[tile_key])
+    n_checked = checked.sum(axis=1)
+    labels = np.full(len(tiles), "No artifact", dtype=object)
+
+    if artifact_key is not None:
+        groups = dict(list(wsi.shapes[artifact_key].groupby("class")))
+        coverage = np.array([(inside(g) & checked).sum(axis=1) for g in groups.values()]) / np.maximum(n_checked, 1) * 100
+        is_artifact = coverage.max(axis=0) >= min_pct
+        labels[is_artifact] = np.array(list(groups), dtype=object)[coverage.argmax(axis=0)][is_artifact]
+
+    labels[n_checked < n * n / 2] = "Not checked"
+    return labels
 
 # --------------------
 # Batch processing
