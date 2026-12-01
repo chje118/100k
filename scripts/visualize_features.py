@@ -26,6 +26,11 @@ from wsidata import open_wsi
 
 from helper_functions import subset_df_processed
 from paper_style import MM, PALETTE  # shared figure style
+from tissue_artifact_segmentation import _load_cache, label_tiles_by_artifact
+
+# Fixed colors, so each artifact has the same color in every figure
+ARTIFACT_COLORS = dict(zip(
+    ["Fold", "Dark spot & Foreign Object", "PenMarking", "Edge & Air Bubble", "Out of Focus"], PALETTE))
 
 
 class FeatureVisualizer:
@@ -284,6 +289,67 @@ class FeatureVisualizer:
         plt.title(f"t-SNE (selected tiles, silhouette score: {sil:.3f})")
         plt.xlabel("Dim 1")
         plt.ylabel("Dim 2")
+        plt.show()
+        return info.assign(x=xy[:, 0], y=xy[:, 1])
+
+    def tsne_tiles_by_artifact(self, version: str, every_nth: int = 1, min_pct: float = 10):
+        """t-SNE of tile features colored by artifact. Tiles without artifact are grey.
+
+        version: artifact segmentation to use, "default" (7x) or "10x".
+        min_pct: minimum artifact coverage (%) of a tile, see label_tiles_by_artifact.
+        Slides without artifact segmentation and tiles that were not checked for artifacts are left out.
+        """
+        cache = _load_cache(self.cache_path)
+        feats, rows = [], []
+        for path in tqdm(self.processed_entries()[self.filename_col], desc="Loading tiles..."):
+            slide_name = os.path.basename(path)
+            entry = cache.get(slide_name, {}).get("artifact", {}).get(version, {})
+            status = entry.get("status", "not processed")
+            try:
+                if status == "complete":
+                    artifact_key, tile_key = entry["artifact_key"], entry["tile_key"]
+                elif status.endswith("No artifacts detected"):  # keys are not cached for these slides
+                    artifact_key, tile_key = None, f"tiles_px512_mpp{'1.0' if version == '10x' else '1.5'}_overlap0"
+                else:
+                    raise RuntimeError(f"artifact segmentation: {status}")
+
+                wsi = open_wsi(path, os.path.join(self.zarr_dir, slide_name.replace(".mrxs", ".zarr")))
+                adata = wsi.tables[self.feature_key]
+                tile_ids = adata.obs["tile_id"].astype(int).to_numpy()[::every_nth]
+                tiles = wsi.shapes[self.feature_key.replace(f"features_{self.model}", "tiles_224")]
+                tiles = tiles.set_index(tiles["tile_id"].astype(int)).loc[tile_ids]  # same order as the features
+
+                labels = label_tiles_by_artifact(wsi, tiles, artifact_key, tile_key, min_pct)
+                keep = labels != "Not checked"
+                feats.append(self._get_tile_embeddings(adata, every_nth)[keep])
+                rows.append(pd.DataFrame({"slide_path": path, "tile_id": tile_ids, "artifact": labels}))
+            except Exception as e:
+                print(f"Skipping {slide_name}: {type(e).__name__}: {e}")
+
+        if not feats:
+            raise ValueError("No tiles could be loaded.")
+        info = pd.concat(rows, ignore_index=True)
+        print(f"{info['slide_path'].nunique()} slides\n{info['artifact'].value_counts().to_string()}")
+        info = info[info["artifact"] != "Not checked"].reset_index(drop=True)
+        xy, _ = self._reduce_tsne(np.concatenate(feats), n_components=2)
+
+        colors = info["artifact"].map(ARTIFACT_COLORS)
+        has_artifact = (info["artifact"] != "No artifact").to_numpy()
+        if colors[has_artifact].isna().any():
+            raise ValueError(f"Add a color for: {set(info['artifact'][has_artifact]) - set(ARTIFACT_COLORS)}")
+
+        m = np.random.default_rng(42).permutation(np.flatnonzero(has_artifact))  # random order, so no class is always on top
+        plt.figure(figsize=(89 * MM, 89 * MM))
+        plt.scatter(xy[~has_artifact, 0], xy[~has_artifact, 1], s=1, lw=0, color="#d9d8d4", rasterized=True)
+        plt.scatter(xy[m, 0], xy[m, 1], s=2, lw=0, color=colors.iloc[m].tolist(), rasterized=True)
+
+        n_tiles = info["artifact"].value_counts()
+        for name, color in [*ARTIFACT_COLORS.items(), ("No artifact", "#d9d8d4")]:
+            plt.scatter([], [], s=12, lw=0, color=color, label=f"{name} (n={n_tiles.get(name, 0):,})")
+        plt.title("t-SNE (tiles)")
+        plt.xlabel("Dim 1")
+        plt.ylabel("Dim 2")
+        plt.legend(bbox_to_anchor=(0.5, -0.14), loc="upper center", ncol=2, frameon=False)
         plt.show()
         return info.assign(x=xy[:, 0], y=xy[:, 1])
 
