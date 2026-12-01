@@ -9,6 +9,7 @@ import shutil
 from collections import Counter
 import torch
 from huggingface_hub import hf_hub_download
+from shapely import union_all
 from lazyslide_models.segmentation import GrandQCArtifact
 
 
@@ -357,6 +358,45 @@ class SegmentArtifacts:
         viewer.add_polygons(self.artifact_key, color_by='class', alpha=0.5)
         viewer.add_contours(self.tissue_key)
         viewer.show()
+
+def get_clipped_artifact_percentages(wsi, artifact_key, tile_key, tissue_key=None):
+    """
+    Artifact coverage as percentage of tissue, counting only artifact area inside the tissue.
+
+    Only reads from wsi (nothing is tiled, segmented or saved), so it can be used on existing zarrs.
+
+    artifact_key: artifact polygons, e.g. "artifacts_grandqc".
+    tile_key:     tiles the artifacts were segmented from. Used to look up the tissue mask.
+                  Must be the key from the original run (e.g. "tiles_px512_mpp1.5_overlap0.1").
+    tissue_key:   only needed if no tissue mask was recorded for the tiles.
+
+    Returns:
+        (DataFrame with area and percentage per class, total percentage, tissue key used)
+        Overlap between classes is counted once in the total, so the classes can sum to more.
+    """
+    spec = wsi.tile_spec(tile_key)
+    recorded_key = spec.tissue_name if spec is not None else None
+    if recorded_key and tissue_key and recorded_key != tissue_key:
+        raise ValueError(f"{tile_key} was made from {recorded_key}, not {tissue_key}")
+    tissue_key = recorded_key or tissue_key
+    if tissue_key is None:
+        raise ValueError(f"No tissue mask recorded for {tile_key}, specify tissue_key")
+
+    tissue = wsi.shapes[tissue_key].geometry.make_valid().union_all()
+    if tissue.area == 0:
+        raise ValueError(f"{tissue_key} has no area")
+
+    artifacts = wsi.shapes[artifact_key]
+    clipped = {
+        name: group.geometry.make_valid().union_all().intersection(tissue)
+        for name, group in artifacts.groupby("class")
+    }
+    df = pd.DataFrame({"area": {name: geom.area for name, geom in clipped.items()}}, dtype=float)
+    df.index.name = "class"
+    df["percentage"] = df["area"] / tissue.area * 100
+
+    total_area = union_all(list(clipped.values())).area
+    return df, total_area / tissue.area * 100, tissue_key
 
 # --------------------
 # Batch processing
