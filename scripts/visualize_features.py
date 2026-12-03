@@ -31,6 +31,7 @@ from tissue_artifact_segmentation import _load_cache, label_tiles_by_artifact
 # Fixed colors, so each artifact has the same color in every figure
 ARTIFACT_COLORS = dict(zip(
     ["Fold", "Dark spot & Foreign Object", "PenMarking", "Edge & Air Bubble", "Out of Focus"], PALETTE))
+SAME_ARTIFACT = {"Darkspot & Foreign Object": "Dark spot & Foreign Object"}  # spelling differs between lazyslide versions
 
 
 class FeatureVisualizer:
@@ -292,16 +293,34 @@ class FeatureVisualizer:
         plt.show()
         return info.assign(x=xy[:, 0], y=xy[:, 1])
 
-    def tsne_tiles_by_artifact(self, version: str, every_nth: int = 1, min_pct: float = 10):
-        """t-SNE of tile features colored by artifact. Tiles without artifact are grey.
+    def _reduce_umap(self, emb: np.ndarray, n_components: int = 2):
+        import umap  # package umap-learn, only needed here
+        emb_scaled = self._standardize_features(emb)
+        n_pca = min(50, *emb_scaled.shape)  # same PCA first as for t-SNE
+        emb_pca = PCA(n_components=n_pca, svd_solver="randomized", random_state=42).fit_transform(emb_scaled)
+        return umap.UMAP(n_components=n_components, random_state=42).fit_transform(emb_pca), emb_scaled
 
+    def plot_tiles_by_artifact(self, version: str, method: str = "tsne", max_tiles: int = 100_000,
+                               min_pct: float = 10):
+        """PCA, t-SNE or UMAP of tile features colored by artifact. Tiles without artifact are grey.
+
+        method: "pca", "tsne" or "umap" (needs the umap-learn package).
         version: artifact segmentation to use, "default" (7x) or "10x".
         min_pct: minimum artifact coverage (%) of a tile, see label_tiles_by_artifact.
+        max_tiles: number of tiles to use, shared equally between the slides (limits memory use).
+                   Slides with more tiles than their share get a random sample.
         Slides without artifact segmentation and tiles that were not checked for artifacts are left out.
         """
+        if method not in ("pca", "tsne", "umap"):
+            raise ValueError("method must be 'pca', 'tsne' or 'umap'")
+        if method == "umap":
+            import umap  # fails here, before loading the slides, if umap-learn is not installed
         cache = _load_cache(self.cache_path)
+        paths = self.processed_entries()[self.filename_col]
+        per_slide = max(1, max_tiles // max(1, len(paths)))
+        rng = np.random.default_rng(42)
         feats, rows = [], []
-        for path in tqdm(self.processed_entries()[self.filename_col], desc="Loading tiles..."):
+        for path in tqdm(paths, desc="Loading tiles..."):
             slide_name = os.path.basename(path)
             entry = cache.get(slide_name, {}).get("artifact", {}).get(version, {})
             status = entry.get("status", "not processed")
@@ -315,30 +334,47 @@ class FeatureVisualizer:
 
                 wsi = open_wsi(path, os.path.join(self.zarr_dir, slide_name.replace(".mrxs", ".zarr")))
                 adata = wsi.tables[self.feature_key]
-                tile_ids = adata.obs["tile_id"].astype(int).to_numpy()[::every_nth]
+                idx = np.arange(adata.n_obs)
+                if len(idx) > per_slide:
+                    idx = np.sort(rng.choice(idx, per_slide, replace=False))
+                tile_ids = adata.obs["tile_id"].astype(int).to_numpy()[idx]
                 tiles = wsi.shapes[self.feature_key.replace(f"features_{self.model}", "tiles_224")]
                 tiles = tiles.set_index(tiles["tile_id"].astype(int)).loc[tile_ids]  # same order as the features
 
                 labels = label_tiles_by_artifact(wsi, tiles, artifact_key, tile_key, min_pct)
                 keep = labels != "Not checked"
-                feats.append(self._get_tile_embeddings(adata, every_nth)[keep])
+                feats.append(np.asarray(adata.X[idx[keep]], dtype=np.float32))  # only these tiles are kept in memory
                 rows.append(pd.DataFrame({"slide_path": path, "tile_id": tile_ids, "artifact": labels}))
+                del wsi, adata, tiles
+                gc.collect()
             except Exception as e:
                 print(f"Skipping {slide_name}: {type(e).__name__}: {e}")
 
         if not feats:
             raise ValueError("No tiles could be loaded.")
-        info = pd.concat(rows, ignore_index=True)
+        info = pd.concat(rows, ignore_index=True).replace({"artifact": SAME_ARTIFACT})
         print(f"{info['slide_path'].nunique()} slides\n{info['artifact'].value_counts().to_string()}")
         info = info[info["artifact"] != "Not checked"].reset_index(drop=True)
-        xy, _ = self._reduce_tsne(np.concatenate(feats), n_components=2)
 
         colors = info["artifact"].map(ARTIFACT_COLORS)
         has_artifact = (info["artifact"] != "No artifact").to_numpy()
         if colors[has_artifact].isna().any():
             raise ValueError(f"Add a color for: {set(info['artifact'][has_artifact]) - set(ARTIFACT_COLORS)}")
 
-        m = np.random.default_rng(42).permutation(np.flatnonzero(has_artifact))  # random order, so no class is always on top
+        emb = np.concatenate(feats)
+        del feats
+        print(f"{len(emb):,} tiles x {emb.shape[1]} features ({emb.nbytes / 1e9:.1f} GB)")
+        if method == "pca":
+            xy, _ = self._reduce_pca(emb, n_components=2)
+            title, xlab, ylab = "PCA (tiles)", "PC1", "PC2"
+        elif method == "tsne":
+            xy, _ = self._reduce_tsne(emb, n_components=2)
+            title, xlab, ylab = "t-SNE (tiles)", "Dim 1", "Dim 2"
+        else:
+            xy, _ = self._reduce_umap(emb, n_components=2)
+            title, xlab, ylab = "UMAP (tiles)", "UMAP 1", "UMAP 2"
+
+        m = rng.permutation(np.flatnonzero(has_artifact))  # random order, so no class is always on top
         plt.figure(figsize=(89 * MM, 89 * MM))
         plt.scatter(xy[~has_artifact, 0], xy[~has_artifact, 1], s=1, lw=0, color="#d9d8d4", rasterized=True)
         plt.scatter(xy[m, 0], xy[m, 1], s=2, lw=0, color=colors.iloc[m].tolist(), rasterized=True)
@@ -346,9 +382,9 @@ class FeatureVisualizer:
         n_tiles = info["artifact"].value_counts()
         for name, color in [*ARTIFACT_COLORS.items(), ("No artifact", "#d9d8d4")]:
             plt.scatter([], [], s=12, lw=0, color=color, label=f"{name} (n={n_tiles.get(name, 0):,})")
-        plt.title("t-SNE (tiles)")
-        plt.xlabel("Dim 1")
-        plt.ylabel("Dim 2")
+        plt.title(title)
+        plt.xlabel(xlab)
+        plt.ylabel(ylab)
         plt.legend(bbox_to_anchor=(0.5, -0.14), loc="upper center", ncol=2, frameon=False)
         plt.show()
         return info.assign(x=xy[:, 0], y=xy[:, 1])
