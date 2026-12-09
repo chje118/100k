@@ -376,8 +376,8 @@ class FeatureVisualizer:
 
         m = rng.permutation(np.flatnonzero(has_artifact))  # random order, so no class is always on top
         plt.figure(figsize=(89 * MM, 89 * MM))
-        plt.scatter(xy[~has_artifact, 0], xy[~has_artifact, 1], s=1, lw=0, color="#d9d8d4", rasterized=True)
-        plt.scatter(xy[m, 0], xy[m, 1], s=2, lw=0, color=colors.iloc[m].tolist(), rasterized=True)
+        plt.scatter(xy[~has_artifact, 0], xy[~has_artifact, 1], s=1, lw=0, color="#d9d8d4", alpha=0.8, rasterized=True)
+        plt.scatter(xy[m, 0], xy[m, 1], s=2, lw=0, color=colors.iloc[m].tolist(), alpha=0.8, rasterized=True)
 
         n_tiles = info["artifact"].value_counts()
         for name, color in [*ARTIFACT_COLORS.items(), ("No artifact", "#d9d8d4")]:
