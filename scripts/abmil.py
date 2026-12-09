@@ -1210,7 +1210,7 @@ class ABMILInference:
         ax.set_title(
             f"Attention heatmap: {os.path.basename(slide_path)}, "
             f"Predicted: {slide_data['pred_label']} "
-            f"(Conf: {slide_data['confidence']:.2f})"
+            f"(P(non-healthy): {slide_data['prob_1']:.2f})"
         )
         ax.axis("off")
 
@@ -1262,7 +1262,7 @@ class ABMILInference:
         )
         ax.set_title(
             f"Contrast score (blue=healthy-like, red=disease-like): {os.path.basename(slide_path)}, "
-            f"Predicted: {slide_data['pred_label']} (Conf: {slide_data['confidence']:.2f})"
+            f"Predicted: {slide_data['pred_label']} (P(non-healthy): {slide_data['prob_1']:.2f})"
         )
         ax.axis("off")
 
@@ -1322,7 +1322,7 @@ class ABMILInference:
         )
         ax.set_title(
             f"Contribution score (blue=supports healthy, red=supports disease): {os.path.basename(slide_path)}, "
-            f"Predicted: {slide_data['pred_label']} (Conf: {slide_data['confidence']:.2f})"
+            f"Predicted: {slide_data['pred_label']} (P(non-healthy): {slide_data['prob_1']:.2f})"
         )
         ax.axis("off")
 
@@ -1415,7 +1415,7 @@ class ABMILInference:
         ax.set_title(
             f"Attention overlay: {os.path.basename(slide_path)}, "
             f"Predicted: {slide_data['pred_label']} "
-            f"(Conf: {slide_data['confidence']:.2f})"
+            f"(P(non-healthy): {slide_data['prob_1']:.2f})"
         )
         ax.axis("off")
 
@@ -1479,7 +1479,7 @@ class ABMILInference:
         )
         ax.set_title(
             f"Contribution overlay (green=supports healthy, red=supports disease): {os.path.basename(slide_path)}, "
-            f"Predicted: {slide_data['pred_label']} (Conf: {slide_data['confidence']:.2f})"
+            f"Predicted: {slide_data['pred_label']} (P(non-healthy): {slide_data['prob_1']:.2f})"
         )
         ax.axis("off")
 
@@ -1541,7 +1541,7 @@ class ABMILInference:
         )
         ax.set_title(
             f"Contrast overlay (green=healthy-like, red=disease-like): {os.path.basename(slide_path)}, "
-            f"Predicted: {slide_data['pred_label']} (Conf: {slide_data['confidence']:.2f})"
+            f"Predicted: {slide_data['pred_label']} (P(non-healthy): {slide_data['prob_1']:.2f})"
         )
         ax.axis("off")
 
