@@ -18,6 +18,7 @@ set "APP=%~dp0lmd_app.py"
 
 set "LYMPHOMA_DIR=E:\Christine\100k_lymphoma"
 set "ENDOMETRIUM_DIR=E:\Christine\100k_endometrium"
+set "LYMPHOMA_REDO_DIR=E:\Christine\100k_lymphoma_redo"
 
 REM ================================================================
 
@@ -67,8 +68,10 @@ echo   LMD cutting
 echo   -----------
 echo     1   Lymphoma
 echo     2   Endometrium
+echo     3   Lymphoma redo
 echo.
-choice /c 12 /n /m "  Choose 1 or 2: "
+choice /c 123 /n /m "  Choose 1, 2 or 3: "
+if errorlevel 3 goto :lymphoma_redo
 if errorlevel 2 goto :endometrium
 
 :lymphoma
@@ -81,6 +84,12 @@ goto :run
 set "PROJECT=%ENDOMETRIUM_DIR%"
 set "PORT=8061"
 set "NAME=Endometrium"
+goto :run
+
+:lymphoma_redo
+set "PROJECT=%LYMPHOMA_REDO_DIR%"
+set "PORT=8062"
+set "NAME=Lymphoma redo"
 
 :run
 title LMD cutting - %NAME%
