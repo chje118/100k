@@ -14,7 +14,7 @@ The top bar always shows the slide's **table_id** and **how much of the plate is
 ```
 <project>/<plate>/*_well_assignment_<plate>.csv            read + notes column written
 <project>/<plate>/annotations/<slide>_annotations.json     polygons + calibration points (interactive_viewer.py)
-<project>/slides/…/<slide>.mrxs                            found by file name, else the CSV's slide_path
+<plate CSV slide_path>  (any folder, per plate)                the slide file; else <project>/slides/…/<slide>.mrxs by file name
 ```
 
 - A plate is a folder that contains a `*_well_assignment_*.csv`.

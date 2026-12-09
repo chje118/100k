@@ -15,7 +15,7 @@ Expected project folder:
 
     <PROJECT_DIR>/<plate>/*_well_assignment_<plate>.csv          (from plate_randomization.py)
     <PROJECT_DIR>/<plate>/annotations/<slide>_annotations.json    (from interactive_viewer.py)
-    <PROJECT_DIR>/slides/...                   slide files, found by file name (searched recursively)
+    <PROJECT_DIR>/slides/...                   fallback: slide files found by file name (the CSV's slide_path wins)
 
 Run:
     python lmd_app.py E:\Christine\100k_lymphoma
@@ -669,6 +669,12 @@ def create_app(
     def wsi_path(plate: str, slide: Optional[str], rows: List[Dict[str, str]]) -> Optional[Path]:
         if not slide:
             return None
+        # The exact file the tiles were picked on (written by write_lmd_and_metadata) wins:
+        # a re-cut plate (e.g. P1 redone as P5) has slides with the same name in several places.
+        for r in rows:
+            sp = (r.get("slide_path") or "").strip()
+            if sp and PureWindowsPath(sp).stem == slide and Path(sp).is_file():
+                return Path(sp)
         p = slides_store.find(slide, root / plate)
         if p is None:
             for r in rows:  # path recorded by write_lmd_and_metadata, if it exists here
